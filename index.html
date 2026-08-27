@@ -333,7 +333,6 @@
     const GOOGLE_API_URL = 'https://script.google.com/macros/s/AKfycbwqauNRZqW_yOQ6-Gr9PZ1wki_OBWXEPW7Rvpr6EjaiszVCMz4Dd7pEK60PdhR7qi2zTw/exec';
     let cloudReady = false;
     let cloudLoading = false;
-    let lastLocalActionTime = 0;
 
     function cloudRequest(action, data = {}) {
       return new Promise((resolve, reject) => {
@@ -351,12 +350,8 @@
       });
     }
 
-async function loadCloudData() {
+    async function loadCloudData() {
       if (cloudLoading) return;
-      
-      // 【新增】如果 6 秒內有進行過本機刪除或修改，暫時跳過雲端覆蓋，解決刪除要按兩次的問題
-      if (Date.now() - lastLocalActionTime < 6000) return; 
-
       cloudLoading = true;
       try {
         const data = await cloudRequest('getData');
@@ -412,25 +407,19 @@ async function loadCloudData() {
       }
     }
 
-let lastNotifiedId = localStorage.getItem('tq_last_notified_id') || '';
-
     function syncDataFromStorage(e) {
       if (e.key === 'tq_orders' && e.newValue) {
         const oldOrders = JSON.parse(e.oldValue || '[]');
         const newOrders = JSON.parse(e.newValue);
-        
-        if (newOrders.length > 0) {
-          const latestOrder = newOrders[0];
-          // 確保這筆訂單跟上次通知的不同，且舊資料裡面真的沒有這筆
-          if (latestOrder.id !== lastNotifiedId && !oldOrders.some(o => o.id === latestOrder.id)) {
-            lastNotifiedId = latestOrder.id;
-            localStorage.setItem('tq_last_notified_id', lastNotifiedId);
-            addNotification(`收到來自前台的新訂單！單號：${latestOrder.id}`);
-          }
+        if (newOrders.length > oldOrders.length) {
+          // 偵測到新訂單加入
+          const diffCount = newOrders.length - oldOrders.length;
+          addNotification(`收到 ${diffCount} 筆來自前台的新訂單！單號：${newOrders[0].id}`);
         }
       }
       renderAll();
     }
+
     // 新增通知系統
     function addNotification(text) {
       const newNotif = {
@@ -648,8 +637,7 @@ let lastNotifiedId = localStorage.getItem('tq_last_notified_id') || '';
 
     // 訂單狀態變更
     function updateStatus(orderId, newStatus) {
-  lastLocalActionTime = Date.now(); // 鎖定本機操作
-  let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
+      let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
       orders = orders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
       localStorage.setItem('tq_orders', JSON.stringify(orders));
       const changed = orders.find(o=>o.id===orderId);
@@ -658,8 +646,8 @@ let lastNotifiedId = localStorage.getItem('tq_last_notified_id') || '';
     }
 
     // 移至垃圾桶（記憶當時狀態）
-    lastLocalActionTime = Date.now(); // 鎖定本機操作
-  let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
+    function moveToTrash(orderId) {
+      let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
       let trash = JSON.parse(localStorage.getItem('tq_trash')) || [];
 
       const targetOrder = orders.find(o => o.id === orderId);
@@ -726,9 +714,8 @@ let lastNotifiedId = localStorage.getItem('tq_last_notified_id') || '';
       document.getElementById('editModal').style.display = 'none';
     }
 
-   function saveEditedOrder() {
-  lastLocalActionTime = Date.now(); // 鎖定本機操作
-  const orderId = document.getElementById('editOrderId').value;
+    function saveEditedOrder() {
+      const orderId = document.getElementById('editOrderId').value;
       const name = document.getElementById('editName').value.trim();
       const phone = document.getElementById('editPhone').value.trim();
       const pickupDate = document.getElementById('editDate').value;
