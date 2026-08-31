@@ -333,6 +333,14 @@
     const GOOGLE_API_URL = 'https://script.google.com/macros/s/AKfycbwqauNRZqW_yOQ6-Gr9PZ1wki_OBWXEPW7Rvpr6EjaiszVCMz4Dd7pEK60PdhR7qi2zTw/exec';
     let cloudReady = false;
     let cloudLoading = false;
+    // 防止「本機剛操作完成」時，被 5 秒輪詢取得的舊雲端資料覆蓋。
+    let localMutationVersion = 0;
+    let lastLocalMutationAt = 0;
+
+    function markLocalMutation() {
+      localMutationVersion++;
+      lastLocalMutationAt = Date.now();
+    }
 
     function cloudRequest(action, data = {}) {
       return new Promise((resolve, reject) => {
@@ -351,10 +359,20 @@
     }
 
     async function loadCloudData() {
+      // 若剛完成狀態/編輯/刪除等操作，暫時不要讓舊的 Google 回傳覆蓋本機最新結果。
       if (cloudLoading) return;
+      if (Date.now() - lastLocalMutationAt < 8000) return;
+
       cloudLoading = true;
+      const requestVersion = localMutationVersion;
       try {
         const data = await cloudRequest('getData');
+
+        // 請求期間如果有任何本機操作，這次雲端資料視為可能過期，直接丟棄。
+        if (requestVersion !== localMutationVersion || Date.now() - lastLocalMutationAt < 8000) {
+          return;
+        }
+
         if (Array.isArray(data.orders)) {
           const localOrders = JSON.parse(localStorage.getItem('tq_orders') || '[]');
           if (data.orders.length === 0 && localOrders.length > 0) {
@@ -637,6 +655,7 @@
 
     // 訂單狀態變更
     function updateStatus(orderId, newStatus) {
+      markLocalMutation();
       let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
       orders = orders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
       localStorage.setItem('tq_orders', JSON.stringify(orders));
@@ -647,6 +666,7 @@
 
     // 移至垃圾桶（記憶當時狀態）
     function moveToTrash(orderId) {
+      markLocalMutation();
       let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
       let trash = JSON.parse(localStorage.getItem('tq_trash')) || [];
 
@@ -666,6 +686,7 @@
 
     // 完美復原訂單狀態
     function restoreOrder(orderId) {
+      markLocalMutation();
       let orders = JSON.parse(localStorage.getItem('tq_orders')) || [];
       let trash = JSON.parse(localStorage.getItem('tq_trash')) || [];
 
@@ -685,6 +706,7 @@
 
     function permanentDelete(orderId) {
       if (!confirm('⚠️ 確定要永久刪除此訂單嗎？此動作無法復原！')) return;
+      markLocalMutation();
       let trash = JSON.parse(localStorage.getItem('tq_trash')) || [];
       trash = trash.filter(o => o.id !== orderId);
       localStorage.setItem('tq_trash', JSON.stringify(trash));
@@ -715,6 +737,7 @@
     }
 
     function saveEditedOrder() {
+      markLocalMutation();
       const orderId = document.getElementById('editOrderId').value;
       const name = document.getElementById('editName').value.trim();
       const phone = document.getElementById('editPhone').value.trim();
@@ -754,6 +777,7 @@
     }
 
     function saveSoldOut(cat, itemId, soldOut) {
+      markLocalMutation();
       const config = getMenuConfig();
       if (!config[cat]) return;
       const item = config[cat].items.find(i => i.id === itemId);
